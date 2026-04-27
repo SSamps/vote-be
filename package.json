@@ -1,0 +1,41 @@
+{
+  "name": "vote-be",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "nodemon -e '*' -w docker/dev -w package.json -w tsconfig.json --exec npm run dev:rebuildContainer",
+    "dev:rebuildContainer": "npm run dev:dockerRemoveContainer && npm run dev:dockerBuildImage && npm run dev:dockerRunContainer",
+    "dev:dockerRemoveContainer": "docker rm vote-be-dev -f",
+    "dev:dockerRemoveImage": "docker rmi vote-be:dev -f",
+    "dev:dockerBuildImage": "docker build -t vote-be:dev -f docker/dev/Dockerfile .",
+    "dev:dockerRunContainer": "docker run --name vote-be-dev -v $(pwd)/src:/app/src -d -p 3000:3000 --env-file .env.dev vote-be:dev",
+    "preview": "npm run preview:dockerRemoveContainer && npm run preview:dockerRemoveImage && npm run preview:dockerBuildImage && npm run preview:dockerRunContainer",
+    "preview:dockerRemoveContainer": "docker rm vote-be-preview --force",
+    "preview:dockerRemoveImage": "docker image rm vote-be-preview:latest --force",
+    "preview:dockerBuildImage": "docker build -t vote-be-preview:latest -f Dockerfile .",
+    "preview:dockerRunContainer": "docker run --name vote-be-preview -d -p 3000:3000 --env-file .env.dev vote-be-preview:latest",
+    "prod": "npm run prod:dockerRemoveImage && npm run prod:dockerBuildImage && npm run prod:dockerPush",
+    "prod:dockerRemoveImage": "docker image rm your-registry/vote-be --force",
+    "prod:dockerBuildImage": "docker build -t your-registry/vote-be -f Dockerfile .",
+    "prod:dockerPush": "docker push your-registry/vote-be"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "nanoid": "^5.1.5",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.3",
+    "@types/jsonwebtoken": "^9.0.9",
+    "@types/node": "^22.15.21",
+    "nodemon": "^3.1.14",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

@@ -1,0 +1,70 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code when working with code in this repository.
+
+## Project overview
+
+`vote-be` is the Node.js/Express backend for the Vote application. Written in TypeScript. Handles room creation via REST and all real-time session events via Socket.io. State is entirely in-process — no database, no persistence.
+
+## Development workflow
+
+All local development runs inside Docker containers. `npm run` scripts are the entry point for every workflow — do not run `node` or `docker` commands manually unless debugging a specific script.
+
+**Type-check without building:**
+```bash
+npm run typecheck
+```
+
+**Start dev environment** (watches config files and auto-rebuilds the container on changes):
+```bash
+npm run dev
+```
+Server runs at `http://localhost:3000`. Source files in `src/` are volume-mounted; `tsx watch` inside the container handles restarts on file changes.
+
+**Preview production build** (compiles TypeScript, builds the prod image, runs it):
+```bash
+npm run preview
+```
+Also served at `http://localhost:3000`.
+
+**Build the prod image and push to registry:**
+```bash
+npm run prod
+```
+Update the three `prod:*` script entries in `package.json` to set the correct registry path before using this.
+
+## Docker setup
+
+Two Dockerfiles:
+
+| File | Used by | Description |
+|---|---|---|
+| `docker/dev/Dockerfile` | `npm run dev` | `node:22-alpine`, installs all deps (including devDeps), runs with `tsx watch` |
+| `Dockerfile` | `npm run preview` / `npm run prod` | Two-stage: `tsc` compile → `node:22-alpine` runtime with `npm ci --omit=dev` |
+
+**Environment variables for dev:** Create a `.env.dev` file in the project root (already in `.gitignore`):
+```
+PORT=3000
+CORS_ORIGIN=http://localhost:5173
+JWT_SECRET=dev-secret-change-in-production
+```
+The dev/preview Docker run commands pass this file via `--env-file .env.dev`.
+
+`JWT_SECRET` is **required** — the server throws on startup if it is missing.
+
+## Architecture
+
+See [`docs/architecture.md`](docs/architecture.md) for the full technical design: state model, REST endpoints, Socket.io event contracts, facilitator auth, room workflow, name generation, results calculation, and deployment guidance.
+
+## Key files
+
+| File | Purpose |
+|---|---|
+| `src/index.ts` | Entry point — listens on PORT |
+| `src/app.ts` | Express + Socket.io wiring |
+| `src/types.ts` | Shared TypeScript types and Socket.io event maps |
+| `src/controllers/rest.ts` | HTTP route handlers |
+| `src/controllers/socket.ts` | Socket.io event handlers |
+| `src/services/rooms.ts` | In-memory state and all room mutation functions |
+| `src/services/names.ts` | Word lists and name assignment |
+| `src/services/auth.ts` | JWT sign / verify for facilitator tokens |
