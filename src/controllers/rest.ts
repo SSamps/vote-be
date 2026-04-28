@@ -26,6 +26,7 @@ export function createRestRouter(io: AppServer): Router {
   router.post('/rooms', createRoomLimiter, (_req, res) => {
     const roomId = nanoid(6)
     createRoom(roomId, () => {
+      io.in(roomId).emit('room:closed', {})
       io.in(roomId).disconnectSockets(true)
       console.log(`Room ${roomId} expired after 2 hours`)
     })

@@ -5,12 +5,13 @@ export const ROOM_TTL_MS = 2 * 60 * 60 * 1000
 const rooms = new Map<string, Room>()
 
 export function createRoom(roomId: string, onExpire: () => void): Room {
+  const expiresAt = Date.now() + ROOM_TTL_MS
   const expiryTimer = setTimeout(() => {
     rooms.delete(roomId)
     onExpire()
   }, ROOM_TTL_MS)
 
-  const room: Room = { id: roomId, stage: 'voting', participants: new Map(), expiryTimer }
+  const room: Room = { id: roomId, stage: 'voting', participants: new Map(), expiryTimer, expiresAt, facilitatorName: null, facilitatorTimer: null }
   rooms.set(roomId, room)
   return room
 }
@@ -23,6 +24,7 @@ export function deleteRoom(roomId: string): void {
   const room = rooms.get(roomId)
   if (room) {
     clearTimeout(room.expiryTimer)
+    if (room.facilitatorTimer !== null) clearTimeout(room.facilitatorTimer)
     rooms.delete(roomId)
   }
 }
@@ -76,5 +78,5 @@ export function roomSnapshot(room: Room, mySocketId: string): RoomStatePayload {
     hasVoted: p.vote !== null,
   }))
 
-  return { roomId: room.id, stage: room.stage, myName: me.name, myRole: me.role, participants }
+  return { roomId: room.id, stage: room.stage, myName: me.name, myRole: me.role, participants, expiresAt: room.expiresAt }
 }

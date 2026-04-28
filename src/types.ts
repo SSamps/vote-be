@@ -15,6 +15,9 @@ export interface Room {
   stage: Stage
   participants: Map<string, Participant>
   expiryTimer: ReturnType<typeof setTimeout>
+  expiresAt: number
+  facilitatorName: string | null
+  facilitatorTimer: ReturnType<typeof setTimeout> | null
 }
 
 export interface ParticipantView {
@@ -44,6 +47,7 @@ export interface ServerToClientEvents {
   'stage:changed': (payload: StageChangedPayload) => void
   results: (payload: ResultsPayload) => void
   'room:reset': (payload: Record<string, never>) => void
+  'room:closed': (payload: Record<string, never>) => void
   error: (payload: ErrorPayload) => void
 }
 
@@ -74,6 +78,7 @@ export interface RoomStatePayload {
   myName: string
   myRole: Role
   participants: ParticipantView[]
+  expiresAt: number
 }
 
 export interface ParticipantJoinedPayload {

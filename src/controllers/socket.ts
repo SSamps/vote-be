@@ -13,6 +13,10 @@ import {
 } from '../services/rooms.js'
 import { assignName } from '../services/names.js'
 
+// How long to wait after the facilitator disconnects before closing the room.
+// Covers the gap between a tab unloading and reloading on refresh.
+const FACILITATOR_GRACE_MS = 10_000
+
 export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
   const { roomId, role } = socket.data
 
@@ -31,14 +35,26 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     return
   }
 
+  // Facilitator reconnected within the grace period — cancel the pending close
+  if (role === 'facilitator' && room.facilitatorTimer !== null) {
+    clearTimeout(room.facilitatorTimer)
+    room.facilitatorTimer = null
+  }
+
   let name: string
-  try {
-    name = assignName(room)
-  } catch (err) {
-    console.error(`[connection] name pool exhausted in room ${roomId}:`, (err as Error).message)
-    socket.emit('error', { message: 'Room is full' })
-    socket.disconnect()
-    return
+  const taken = new Set([...room.participants.values()].map(p => p.name))
+  if (role === 'facilitator' && room.facilitatorName !== null && !taken.has(room.facilitatorName)) {
+    name = room.facilitatorName
+  } else {
+    try {
+      name = assignName(room)
+    } catch (err) {
+      console.error(`[connection] name pool exhausted in room ${roomId}:`, (err as Error).message)
+      socket.emit('error', { message: 'Room is full' })
+      socket.disconnect()
+      return
+    }
+    if (role === 'facilitator') room.facilitatorName = name
   }
 
   addParticipant(room, socket.id, name, role)
@@ -102,6 +118,17 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     if (!participant) return
 
     removeParticipant(room, socket.id)
+
+    if (participant.role === 'facilitator') {
+      socket.to(room.id).emit('participant:left', { name: participant.name })
+      room.facilitatorTimer = setTimeout(() => {
+        room.facilitatorTimer = null
+        io.to(room.id).emit('room:closed', {})
+        deleteRoom(room.id)
+      }, FACILITATOR_GRACE_MS)
+      return
+    }
+
     socket.to(room.id).emit('participant:left', { name: participant.name })
 
     if (room.participants.size === 0) {

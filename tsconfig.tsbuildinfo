@@ -1,0 +1,1 @@
+{"root":["./src/app.ts","./src/config.ts","./src/index.ts","./src/types.ts","./src/@types/environment.d.ts","./src/controllers/rest.ts","./src/controllers/socket.ts","./src/middleware/connection.ts","./src/middleware/index.ts","./src/services/auth.ts","./src/services/names.ts","./src/services/rooms.ts"],"version":"5.9.3"}
