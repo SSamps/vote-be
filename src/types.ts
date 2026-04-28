@@ -13,6 +13,8 @@ export interface Participant {
 export interface Room {
   id: string
   stage: Stage
+  prompt: string | null
+  options: number[]
   participants: Map<string, Participant>
   expiryTimer: ReturnType<typeof setTimeout>
   expiresAt: number
@@ -35,7 +37,7 @@ export interface SocketData {
 
 export interface ClientToServerEvents {
   vote: (payload: VotePayload) => void
-  'start-voting': (payload: Record<string, never>) => void
+  'start-voting': (payload: StartVotingPayload) => void
   'end-voting': (payload: Record<string, never>) => void
   reset: (payload: Record<string, never>) => void
 }
@@ -71,11 +73,18 @@ export interface VotePayload {
   value: number
 }
 
+export interface StartVotingPayload {
+  prompt: string
+  options: number[]
+}
+
 // ── Server → Client payloads ──────────────────────────────────────────────────
 
 export interface RoomStatePayload {
   roomId: string
   stage: Stage
+  prompt: string | null
+  options: number[]
   myName: string
   myRole: Role
   participants: ParticipantView[]
@@ -99,6 +108,8 @@ export interface ParticipantVotedPayload {
 
 export interface StageChangedPayload {
   stage: Stage
+  prompt?: string
+  options?: number[]
 }
 
 export interface ResultsPayload {

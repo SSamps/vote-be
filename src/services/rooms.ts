@@ -11,7 +11,7 @@ export function createRoom(roomId: string, onExpire: () => void): Room {
     onExpire()
   }, ROOM_TTL_MS)
 
-  const room: Room = { id: roomId, stage: 'planning', participants: new Map(), expiryTimer, expiresAt, facilitatorName: null, facilitatorTimer: null }
+  const room: Room = { id: roomId, stage: 'planning', prompt: null, options: [], participants: new Map(), expiryTimer, expiresAt, facilitatorName: null, facilitatorTimer: null }
   rooms.set(roomId, room)
   return room
 }
@@ -49,6 +49,11 @@ export function setStage(room: Room, stage: Stage): void {
   room.stage = stage
 }
 
+export function setVoteConfig(room: Room, prompt: string, options: number[]): void {
+  room.prompt = prompt
+  room.options = options
+}
+
 export function clearVotes(room: Room): void {
   for (const participant of room.participants.values()) {
     participant.vote = null
@@ -78,5 +83,5 @@ export function roomSnapshot(room: Room, mySocketId: string): RoomStatePayload {
     hasVoted: p.vote !== null,
   }))
 
-  return { roomId: room.id, stage: room.stage, myName: me.name, myRole: me.role, participants, expiresAt: room.expiresAt }
+  return { roomId: room.id, stage: room.stage, prompt: room.prompt, options: room.options, myName: me.name, myRole: me.role, participants, expiresAt: room.expiresAt }
 }

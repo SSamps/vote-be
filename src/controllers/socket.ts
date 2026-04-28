@@ -1,4 +1,4 @@
-import type { AppServer, AppSocket, VotePayload } from '../types.js'
+import type { AppServer, AppSocket, VotePayload, StartVotingPayload } from '../types.js'
 import {
   getRoom,
   addParticipant,
@@ -6,6 +6,7 @@ import {
   hasFacilitator,
   recordVote,
   setStage,
+  setVoteConfig,
   clearVotes,
   calculateResults,
   roomSnapshot,
@@ -71,8 +72,8 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     if (room.stage !== 'voting') return
 
     const { value } = raw
-    if (!Number.isInteger(value) || value < 1 || value > 5) {
-      socket.emit('error', { message: 'Vote value must be an integer between 1 and 5' })
+    if (!room.options.includes(value)) {
+      socket.emit('error', { message: 'Invalid vote value' })
       return
     }
 
@@ -80,7 +81,7 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     io.to(room.id).emit('participant:voted', { name: participant.name, hasVoted: true })
   })
 
-  socket.on('start-voting', () => {
+  socket.on('start-voting', (raw: unknown) => {
     const participant = room.participants.get(socket.id)
     if (!participant) return
 
@@ -89,9 +90,12 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
       return
     }
     if (room.stage !== 'planning') return
+    if (!isStartVotingPayload(raw)) return
 
+    const { prompt, options } = raw
+    setVoteConfig(room, prompt, options)
     setStage(room, 'voting')
-    io.to(room.id).emit('stage:changed', { stage: 'voting' })
+    io.to(room.id).emit('stage:changed', { stage: 'voting', prompt, options })
   })
 
   socket.on('end-voting', () => {
@@ -154,4 +158,14 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
 function isVotePayload(data: unknown): data is VotePayload {
   if (typeof data !== 'object' || data === null) return false
   return typeof (data as Record<string, unknown>).value === 'number'
+}
+
+function isStartVotingPayload(data: unknown): data is StartVotingPayload {
+  if (typeof data !== 'object' || data === null) return false
+  const d = data as Record<string, unknown>
+  return (
+    typeof d.prompt === 'string' &&
+    Array.isArray(d.options) &&
+    (d.options as unknown[]).every((v) => typeof v === 'number')
+  )
 }
