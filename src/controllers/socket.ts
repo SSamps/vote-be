@@ -81,6 +81,16 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     io.to(room.id).emit('participant:voted', { name: participant.name, hasVoted: true })
   })
 
+  socket.on('unvote', () => {
+    const participant = room.participants.get(socket.id)
+    if (!participant) return
+    if (room.stage !== 'voting') return
+    if (participant.vote === null) return
+
+    participant.vote = null
+    io.to(room.id).emit('participant:voted', { name: participant.name, hasVoted: false })
+  })
+
   socket.on('start-voting', (raw: unknown) => {
     const participant = room.participants.get(socket.id)
     if (!participant) return

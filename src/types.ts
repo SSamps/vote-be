@@ -37,6 +37,7 @@ export interface SocketData {
 
 export interface ClientToServerEvents {
   vote: (payload: VotePayload) => void
+  unvote: (payload: Record<string, never>) => void
   'start-voting': (payload: StartVotingPayload) => void
   'end-voting': (payload: Record<string, never>) => void
   reset: (payload: Record<string, never>) => void
@@ -103,7 +104,7 @@ export interface ParticipantLeftPayload {
 
 export interface ParticipantVotedPayload {
   name: string
-  hasVoted: true
+  hasVoted: boolean
 }
 
 export interface StageChangedPayload {
