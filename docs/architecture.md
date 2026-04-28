@@ -125,7 +125,7 @@ Auth is passed in the Socket.io handshake `auth` object (not as events):
 
 | Event | Payload | Who | Description |
 |---|---|---|---|
-| `start-voting` | `{ questions: Array<{ prompt, options }> }` | Facilitator | Moves from planning to voting; sets the questions |
+| `start-voting` | `{ questions: Array<{ prompt, options }> }` | Facilitator | Moves from planning to voting; sets the questions. Validated: 1–20 questions; prompt non-empty and ≤ 500 chars; 2–20 options per question; options must be unique finite numbers |
 | `vote` | `{ questionIndex: number, value: number }` | Anyone | Submit a vote for one question; value must be in `options` |
 | `unvote` | `{ questionIndex: number }` | Anyone | Withdraw a vote for one question |
 | `end-voting` | `{}` | Facilitator | Closes voting, calculates results, moves to review |
