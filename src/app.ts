@@ -2,6 +2,7 @@ import express from 'express'
 import { createServer } from 'http'
 import { Server } from 'socket.io'
 import cors from 'cors'
+import helmet from 'helmet'
 import { createClient } from 'redis'
 import { createAdapter } from '@socket.io/redis-adapter'
 
@@ -37,6 +38,7 @@ export async function createApp(): Promise<{
     io.adapter(createAdapter(pubClient, subClient, { key: keyPrefix }))
   }
 
+  app.use(helmet())
   app.use(cors({ origin: config.corsOrigin }))
   app.use(express.json())
   app.use('/', createRestRouter(io))

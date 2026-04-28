@@ -101,6 +101,18 @@ Participants joining freely is intentional — the room URL acts as a shared sec
 
 `JWT_SECRET` must be set. The server throws on startup if it is missing. Use a long random string in production.
 
+## HTTP security headers
+
+All responses include security headers set by the `helmet` middleware (registered before the CORS and route middleware). The defaults cover:
+
+| Header | Value | Purpose |
+|---|---|---|
+| `Content-Security-Policy` | `default-src 'self'` | Restricts resource loading to same origin |
+| `X-Content-Type-Options` | `nosniff` | Prevents MIME-type sniffing |
+| `X-Frame-Options` | `SAMEORIGIN` | Blocks clickjacking via iframe embedding |
+| `Strict-Transport-Security` | `max-age=15552000` | Enforces HTTPS in supporting browsers |
+| `Referrer-Policy` | `no-referrer` | Suppresses the Referer header on cross-origin requests |
+
 ## REST endpoints
 
 | Method | Path | Description |
