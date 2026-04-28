@@ -42,6 +42,9 @@ interface Room {
   stage: Stage
   participants: Map<string, Participant>
   expiryTimer: ReturnType<typeof setTimeout>  // auto-deletes room after 2 hours
+  expiresAt: number                           // Unix ms timestamp of expiry; sent to clients
+  facilitatorName: string | null              // persisted across reconnects within grace period
+  facilitatorTimer: ReturnType<typeof setTimeout> | null  // pending room-close after facilitator disconnect
 }
 
 interface Participant {
@@ -52,7 +55,10 @@ interface Participant {
 }
 ```
 
-Rooms are deleted automatically when the last participant disconnects, or after 2 hours (whichever comes first).
+Rooms are deleted when:
+- The facilitator disconnects and does not reconnect within the grace period (10 seconds)
+- The 2-hour expiry timer fires
+- All participants leave while there is no active facilitator
 
 ## Facilitator auth
 
@@ -62,7 +68,7 @@ Facilitator actions (end-voting, reset) are protected by a short-lived JWT issue
 
 1. `POST /rooms` creates the room and returns `{ roomId, token }`.  
    `token` is a signed JWT: `{ roomId, role: 'facilitator', exp: now + 2h }`.
-2. The frontend stores the token in `sessionStorage`.
+2. The frontend stores the token in `localStorage` keyed by roomId, so it is shared across browser tabs.
 3. When opening a socket, the client passes auth in the handshake options:  
    `io(BACKEND_URL, { auth: { roomId, role, token } })` — `token` required for facilitators.
 4. The `io.use()` connection middleware validates the auth before the connection event fires:  
@@ -115,14 +121,28 @@ Auth is passed in the Socket.io handshake `auth` object (not as events):
 
 | Event | Payload | Description |
 |---|---|---|
-| `room:state` | Full snapshot | Sent to joining socket only |
+| `room:state` | Full snapshot (see below) | Sent to joining socket only |
 | `participant:joined` | `{ name, role, hasVoted }` | Broadcast to existing room members |
 | `participant:left` | `{ name }` | Broadcast on disconnect |
 | `participant:voted` | `{ name, hasVoted }` | Broadcast on vote (value never revealed) |
 | `stage:changed` | `{ stage }` | Broadcast when stage changes |
 | `results` | `{ average, count }` | Broadcast when voting ends |
 | `room:reset` | `{}` | Broadcast when room resets |
+| `room:closed` | `{}` | Broadcast to all remaining sockets when the room is closed (facilitator left or expiry) |
 | `error` | `{ message }` | Sent to single socket on rejected action |
+
+#### `room:state` payload
+
+```ts
+{
+  roomId: string
+  stage: 'voting' | 'review'
+  myName: string
+  myRole: 'facilitator' | 'participant'
+  participants: { name: string, role: Role, hasVoted: boolean }[]
+  expiresAt: number   // Unix ms timestamp — use to drive a client-side countdown
+}
+```
 
 ## Room workflow
 
@@ -132,6 +152,7 @@ POST /rooms → create room (stage: voting), return { roomId, token }
 socket connect (facilitator, auth.token) → middleware verifies JWT, sets socket.data
 socket connect (participant, no token)   → middleware validates roomId, sets socket.data
     ↓  [connection handler]
+clear any pending facilitatorTimer (covers facilitator page-refresh reconnect)
 add participant, emit room:state to socket, broadcast participant:joined to room
     ↓
 socket 'vote' → record vote, broadcast participant:voted
@@ -140,13 +161,22 @@ socket 'end-voting' (facilitator) → stage: review, broadcast stage:changed + r
     ↓
 socket 'reset' (facilitator) → clear votes, stage: voting, broadcast stage:changed + room:reset
     ↓
-socket disconnect → remove participant, broadcast participant:left; delete room if empty
-2-hour timeout  → disconnect all sockets, delete room
+facilitator disconnects → remove from participants, broadcast participant:left,
+                          start 10-second facilitatorTimer
+  ├─ facilitator reconnects within 10s → timer cancelled, room stays open, name preserved
+  └─ timer fires → broadcast room:closed to remaining sockets, delete room
+    ↓
+participant disconnects → remove participant, broadcast participant:left
+                          delete room if no participants remain
+    ↓
+2-hour timeout → broadcast room:closed to all sockets, disconnect all, delete room
 ```
 
 ## Name generation
 
 Names follow the pattern `<adjective>-<animal>`. On join, the server samples a random pair not already held by any participant in the room. With 25 adjectives × 26 animals = 650 combinations, name exhaustion is not a practical concern.
+
+The facilitator's name is stored on the room (`facilitatorName`) so it can be reused if they reconnect within the grace period. This prevents their name changing on every page refresh.
 
 ## Results calculation
 
@@ -162,22 +192,27 @@ missing the process throws immediately with a single error listing every absent 
 | `PORT` | No | `3000` | Port to listen on. Cloud Run sets this automatically (typically `8080`). |
 | `CORS_ORIGIN` | Yes | — | Allowed origin for CORS and Socket.io, e.g. `http://localhost:5173` in dev. |
 | `JWT_SECRET` | Yes | — | Secret for signing facilitator tokens. Use a long random string in production. |
+| `REDIS_HOST` | No | — | Redis hostname. If set, the Socket.io Redis adapter is enabled. |
+| `REDIS_PORT` | No | `6379` | Redis port. |
+| `REDIS_PASSWORD` | No | — | Redis password. |
+| `REDIS_KEY_PREFIX` | No | `vote` | Key prefix for Socket.io Redis adapter entries. |
+
+## Redis adapter
+
+When `REDIS_HOST` is set, `app.ts` connects a Redis pub/sub client pair and passes them to `@socket.io/redis-adapter` before the server starts accepting connections. This allows multiple backend instances to route Socket.io events to the correct socket regardless of which instance it is connected to.
+
+When `REDIS_HOST` is absent the server runs without an adapter — all Socket.io routing is in-process. This is correct for single-instance deployments.
 
 ## Deployment (Google Cloud Run)
 
 - Two-stage Dockerfile: `tsc` compile in a build stage, then `node:22-alpine` runtime stage with `npm ci --omit=dev` and compiled `dist/`.
-- Set `--max-instances=1` to eliminate multi-instance Socket.io routing concerns.
+- Set `--max-instances=1` if not using Redis; with Redis, multiple instances are safe.
 - Health check path: `GET /health`.
 - Cloud Run injects `PORT` (typically 8080 in prod); the app respects it.
 - Set `JWT_SECRET` as a Cloud Run secret.
 
 ## Scaling notes
 
-With `--max-instances=1`, all WebSocket connections go to the same instance and the in-memory Map is the single source of truth. This is the correct initial approach.
+**Single instance (default):** Set `--max-instances=1`. All WebSocket connections go to the same instance and the in-memory Map is the single source of truth. Simple and correct at small scale.
 
-If the service ever needs to scale beyond one instance, the upgrade path is:
-1. Add a Redis instance (Cloud Memorystore)
-2. Install `@socket.io/redis-adapter`
-3. Replace the in-memory socket routing with the Redis pub/sub adapter
-
-The Socket.io event API surface does not need to change.
+**Multiple instances:** Set `REDIS_HOST` (and related env vars) to point at a Redis instance (e.g. Cloud Memorystore). The Socket.io Redis adapter is already wired up — no code changes required. The in-memory room Map on each instance is still the source of truth for room data; Redis is only used for pub/sub routing of Socket.io events across instances.

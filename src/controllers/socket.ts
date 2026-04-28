@@ -80,6 +80,20 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     io.to(room.id).emit('participant:voted', { name: participant.name, hasVoted: true })
   })
 
+  socket.on('start-voting', () => {
+    const participant = room.participants.get(socket.id)
+    if (!participant) return
+
+    if (participant.role !== 'facilitator') {
+      socket.emit('error', { message: 'Not authorised: only the facilitator can start voting' })
+      return
+    }
+    if (room.stage !== 'planning') return
+
+    setStage(room, 'voting')
+    io.to(room.id).emit('stage:changed', { stage: 'voting' })
+  })
+
   socket.on('end-voting', () => {
     const participant = room.participants.get(socket.id)
     if (!participant) return
@@ -107,9 +121,9 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     }
 
     clearVotes(room)
-    setStage(room, 'voting')
+    setStage(room, 'planning')
 
-    io.to(room.id).emit('stage:changed', { stage: 'voting' })
+    io.to(room.id).emit('stage:changed', { stage: 'planning' })
     io.to(room.id).emit('room:reset', {})
   })
 

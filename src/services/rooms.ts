@@ -11,7 +11,7 @@ export function createRoom(roomId: string, onExpire: () => void): Room {
     onExpire()
   }, ROOM_TTL_MS)
 
-  const room: Room = { id: roomId, stage: 'voting', participants: new Map(), expiryTimer, expiresAt, facilitatorName: null, facilitatorTimer: null }
+  const room: Room = { id: roomId, stage: 'planning', participants: new Map(), expiryTimer, expiresAt, facilitatorName: null, facilitatorTimer: null }
   rooms.set(roomId, room)
   return room
 }

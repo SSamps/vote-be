@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'socket.io'
 
-export type Stage = 'voting' | 'review'
+export type Stage = 'planning' | 'voting' | 'review'
 export type Role = 'facilitator' | 'participant'
 
 export interface Participant {
@@ -35,6 +35,7 @@ export interface SocketData {
 
 export interface ClientToServerEvents {
   vote: (payload: VotePayload) => void
+  'start-voting': (payload: Record<string, never>) => void
   'end-voting': (payload: Record<string, never>) => void
   reset: (payload: Record<string, never>) => void
 }
