@@ -5,8 +5,10 @@ import {
   removeParticipant,
   hasFacilitator,
   recordVote,
+  getVoteCount,
   setStage,
-  setVoteConfig,
+  setQuestions,
+  resetVotes,
   clearVotes,
   calculateResults,
   roomSnapshot,
@@ -62,7 +64,7 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
   socket.join(roomId)
 
   socket.emit('room:state', roomSnapshot(room, socket.id))
-  socket.to(roomId).emit('participant:joined', { name, role, hasVoted: false })
+  socket.to(roomId).emit('participant:joined', { name, role, voteCount: 0 as const })
 
   socket.on('vote', (raw: unknown) => {
     if (!isVotePayload(raw)) return
@@ -71,24 +73,28 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     if (!participant) return
     if (room.stage !== 'voting') return
 
-    const { value } = raw
-    if (!room.options.includes(value)) {
-      socket.emit('error', { message: 'Invalid vote value' })
+    const { questionIndex, value } = raw
+    const question = room.questions[questionIndex]
+    if (!question || !question.options.includes(value)) {
+      socket.emit('error', { message: 'Invalid vote' })
       return
     }
 
-    recordVote(participant, value)
-    io.to(room.id).emit('participant:voted', { name: participant.name, hasVoted: true })
+    recordVote(participant, questionIndex, value)
+    io.to(room.id).emit('participant:voted', { name: participant.name, voteCount: getVoteCount(participant) })
   })
 
-  socket.on('unvote', () => {
+  socket.on('unvote', (raw: unknown) => {
     const participant = room.participants.get(socket.id)
     if (!participant) return
     if (room.stage !== 'voting') return
-    if (participant.vote === null) return
 
-    participant.vote = null
-    io.to(room.id).emit('participant:voted', { name: participant.name, hasVoted: false })
+    const questionIndex = (raw as Record<string, unknown>)?.questionIndex
+    if (typeof questionIndex !== 'number') return
+    if (participant.votes[questionIndex] === null) return
+
+    participant.votes[questionIndex] = null
+    io.to(room.id).emit('participant:voted', { name: participant.name, voteCount: getVoteCount(participant) })
   })
 
   socket.on('start-voting', (raw: unknown) => {
@@ -102,10 +108,10 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     if (room.stage !== 'planning') return
     if (!isStartVotingPayload(raw)) return
 
-    const { prompt, options } = raw
-    setVoteConfig(room, prompt, options)
+    const { questions } = raw
+    setQuestions(room, questions)
     setStage(room, 'voting')
-    io.to(room.id).emit('stage:changed', { stage: 'voting', prompt, options })
+    io.to(room.id).emit('stage:changed', { stage: 'voting', questions })
   })
 
   socket.on('end-voting', () => {
@@ -118,11 +124,27 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     }
     if (room.stage !== 'voting') return
 
-    setStage(room, 'review')
     const results = calculateResults(room)
+    room.results = results
+    setStage(room, 'review')
 
     io.to(room.id).emit('stage:changed', { stage: 'review' })
-    io.to(room.id).emit('results', results)
+    io.to(room.id).emit('results', { questions: results })
+  })
+
+  socket.on('revote', () => {
+    const participant = room.participants.get(socket.id)
+    if (!participant) return
+
+    if (participant.role !== 'facilitator') {
+      socket.emit('error', { message: 'Not authorised: only the facilitator can restart voting' })
+      return
+    }
+    if (room.stage !== 'review') return
+
+    resetVotes(room)
+    setStage(room, 'voting')
+    io.to(room.id).emit('stage:changed', { stage: 'voting', questions: room.questions })
   })
 
   socket.on('reset', () => {
@@ -141,7 +163,17 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
     io.to(room.id).emit('room:reset', {})
   })
 
+  socket.on('close-room', () => {
+    const participant = room.participants.get(socket.id)
+    if (!participant || participant.role !== 'facilitator') return
+
+    io.to(room.id).emit('room:closed', {})
+    deleteRoom(room.id)
+  })
+
   socket.on('disconnect', () => {
+    if (!getRoom(roomId)) return  // already closed via close-room
+
     const participant = room.participants.get(socket.id)
     if (!participant) return
 
@@ -167,15 +199,21 @@ export function registerSocketHandlers(io: AppServer, socket: AppSocket): void {
 
 function isVotePayload(data: unknown): data is VotePayload {
   if (typeof data !== 'object' || data === null) return false
-  return typeof (data as Record<string, unknown>).value === 'number'
+  const d = data as Record<string, unknown>
+  return typeof d.questionIndex === 'number' && typeof d.value === 'number'
 }
 
 function isStartVotingPayload(data: unknown): data is StartVotingPayload {
   if (typeof data !== 'object' || data === null) return false
   const d = data as Record<string, unknown>
-  return (
-    typeof d.prompt === 'string' &&
-    Array.isArray(d.options) &&
-    (d.options as unknown[]).every((v) => typeof v === 'number')
-  )
+  if (!Array.isArray(d.questions) || d.questions.length === 0) return false
+  return (d.questions as unknown[]).every((q) => {
+    if (typeof q !== 'object' || q === null) return false
+    const qd = q as Record<string, unknown>
+    return (
+      typeof qd.prompt === 'string' &&
+      Array.isArray(qd.options) &&
+      (qd.options as unknown[]).every((v) => typeof v === 'number')
+    )
+  })
 }

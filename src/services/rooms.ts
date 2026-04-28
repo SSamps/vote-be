@@ -1,4 +1,4 @@
-import type { Room, Participant, Role, Stage, ParticipantView, ResultsPayload, RoomStatePayload } from '../types.js'
+import type { Room, Participant, Role, Stage, ParticipantView, QuestionResult, ResultsPayload, RoomStatePayload } from '../types.js'
 
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1000
 
@@ -11,7 +11,17 @@ export function createRoom(roomId: string, onExpire: () => void): Room {
     onExpire()
   }, ROOM_TTL_MS)
 
-  const room: Room = { id: roomId, stage: 'planning', prompt: null, options: [], participants: new Map(), expiryTimer, expiresAt, facilitatorName: null, facilitatorTimer: null }
+  const room: Room = {
+    id: roomId,
+    stage: 'planning',
+    questions: [],
+    results: null,
+    participants: new Map(),
+    expiryTimer,
+    expiresAt,
+    facilitatorName: null,
+    facilitatorTimer: null,
+  }
   rooms.set(roomId, room)
   return room
 }
@@ -30,7 +40,7 @@ export function deleteRoom(roomId: string): void {
 }
 
 export function addParticipant(room: Room, socketId: string, name: string, role: Role): void {
-  room.participants.set(socketId, { socketId, name, role, vote: null })
+  room.participants.set(socketId, { socketId, name, role, votes: room.questions.map(() => null) })
 }
 
 export function removeParticipant(room: Room, socketId: string): void {
@@ -41,36 +51,70 @@ export function hasFacilitator(room: Room): boolean {
   return [...room.participants.values()].some(p => p.role === 'facilitator')
 }
 
-export function recordVote(participant: Participant, value: number): void {
-  participant.vote = value
+export function getVoteCount(participant: Participant): number {
+  return participant.votes.filter(v => v !== null).length
+}
+
+export function recordVote(participant: Participant, questionIndex: number, value: number): void {
+  participant.votes[questionIndex] = value
 }
 
 export function setStage(room: Room, stage: Stage): void {
   room.stage = stage
 }
 
-export function setVoteConfig(room: Room, prompt: string, options: number[]): void {
-  room.prompt = prompt
-  room.options = options
-}
-
-export function clearVotes(room: Room): void {
-  for (const participant of room.participants.values()) {
-    participant.vote = null
+export function setQuestions(room: Room, questions: Array<{ prompt: string; options: number[] }>): void {
+  room.questions = questions
+  for (const p of room.participants.values()) {
+    p.votes = questions.map(() => null)
   }
 }
 
-export function calculateResults(room: Room): ResultsPayload {
-  const votes = [...room.participants.values()]
-    .map(p => p.vote)
-    .filter((v): v is number => v !== null)
+export function resetVotes(room: Room): void {
+  for (const p of room.participants.values()) {
+    p.votes = room.questions.map(() => null)
+  }
+  room.results = null
+}
 
-  if (votes.length === 0) return { average: null, count: 0 }
+export function clearVotes(room: Room): void {
+  for (const p of room.participants.values()) {
+    p.votes = []
+  }
+  room.questions = []
+  room.results = null
+}
 
-  const sum = votes.reduce((acc, v) => acc + v, 0)
-  const average = Math.round((sum / votes.length) * 10) / 10
+export function calculateResults(room: Room): QuestionResult[] {
+  return room.questions.map((q, i) => {
+    const votes = [...room.participants.values()]
+      .map(p => p.votes[i])
+      .filter((v): v is number => v !== null)
 
-  return { average, count: votes.length }
+    const breakdown = q.options.map(value => ({
+      value,
+      votes: votes.filter(v => v === value).length,
+    }))
+
+    if (votes.length === 0) {
+      return { prompt: q.prompt, count: 0, average: null, median: null, mode: null, breakdown }
+    }
+
+    const count = votes.length
+    const sum = votes.reduce((acc, v) => acc + v, 0)
+    const average = Math.round((sum / count) * 10) / 10
+
+    const sorted = [...votes].sort((a, b) => a - b)
+    const mid = Math.floor(sorted.length / 2)
+    const median = sorted.length % 2 === 0
+      ? Math.round(((sorted[mid - 1] + sorted[mid]) / 2) * 10) / 10
+      : sorted[mid]
+
+    const maxVotes = Math.max(...breakdown.map(b => b.votes))
+    const mode = breakdown.filter(b => b.votes === maxVotes).map(b => b.value)
+
+    return { prompt: q.prompt, count, average, median, mode, breakdown }
+  })
 }
 
 export function roomSnapshot(room: Room, mySocketId: string): RoomStatePayload {
@@ -80,8 +124,20 @@ export function roomSnapshot(room: Room, mySocketId: string): RoomStatePayload {
   const participants: ParticipantView[] = [...room.participants.values()].map(p => ({
     name: p.name,
     role: p.role,
-    hasVoted: p.vote !== null,
+    voteCount: getVoteCount(p),
   }))
 
-  return { roomId: room.id, stage: room.stage, prompt: room.prompt, options: room.options, myName: me.name, myRole: me.role, participants, expiresAt: room.expiresAt }
+  const results: ResultsPayload | null = room.results ? { questions: room.results } : null
+
+  return {
+    roomId: room.id,
+    stage: room.stage,
+    questions: room.questions,
+    myVotes: me.votes,
+    results,
+    myName: me.name,
+    myRole: me.role,
+    participants,
+    expiresAt: room.expiresAt,
+  }
 }
