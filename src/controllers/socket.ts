@@ -203,17 +203,24 @@ function isVotePayload(data: unknown): data is VotePayload {
   return typeof d.questionIndex === 'number' && typeof d.value === 'number'
 }
 
+const MAX_QUESTIONS = 20
+const MAX_OPTIONS = 20
+const MAX_PROMPT_LENGTH = 500
+
 function isStartVotingPayload(data: unknown): data is StartVotingPayload {
   if (typeof data !== 'object' || data === null) return false
   const d = data as Record<string, unknown>
-  if (!Array.isArray(d.questions) || d.questions.length === 0) return false
+  if (!Array.isArray(d.questions)) return false
+  if (d.questions.length === 0 || d.questions.length > MAX_QUESTIONS) return false
   return (d.questions as unknown[]).every((q) => {
     if (typeof q !== 'object' || q === null) return false
     const qd = q as Record<string, unknown>
-    return (
-      typeof qd.prompt === 'string' &&
-      Array.isArray(qd.options) &&
-      (qd.options as unknown[]).every((v) => typeof v === 'number')
-    )
+    if (typeof qd.prompt !== 'string') return false
+    if (qd.prompt.trim().length === 0 || qd.prompt.length > MAX_PROMPT_LENGTH) return false
+    if (!Array.isArray(qd.options)) return false
+    const opts = qd.options as unknown[]
+    if (opts.length < 2 || opts.length > MAX_OPTIONS) return false
+    if (!opts.every((v) => typeof v === 'number' && Number.isFinite(v))) return false
+    return new Set(opts).size === opts.length
   })
 }
