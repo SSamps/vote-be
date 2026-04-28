@@ -16,7 +16,7 @@ src/
     environment.d.ts — ProcessEnv interface augmentation
   controllers/
     rest.ts         — POST /rooms, GET /rooms/:roomId, GET /health
-    socket.ts       — Connection handler: vote, end-voting, reset, disconnect
+    socket.ts       — Connection handler: all socket event registration
   middleware/
     connection.ts   — io.use() middleware: validates handshake auth, sets socket.data
     index.ts        — setupMiddleware(io): registers all connection middleware
@@ -34,12 +34,14 @@ Dockerfile          — Two-stage prod image: tsc build → node:22-alpine runti
 All state lives in a single `Map<roomId, Room>` held in `services/rooms.ts`. There is no persistence — if the process restarts, all rooms are lost.
 
 ```ts
-type Stage = 'voting' | 'review'
+type Stage = 'planning' | 'voting' | 'review'
 type Role  = 'facilitator' | 'participant'
 
 interface Room {
   id: string
   stage: Stage
+  questions: Array<{ prompt: string; options: number[] }>  // set by facilitator before voting
+  results: QuestionResult[] | null                         // populated when voting ends
   participants: Map<string, Participant>
   expiryTimer: ReturnType<typeof setTimeout>  // auto-deletes room after 2 hours
   expiresAt: number                           // Unix ms timestamp of expiry; sent to clients
@@ -49,20 +51,30 @@ interface Room {
 
 interface Participant {
   socketId: string
-  name: string           // adjective-animal, unique within room
+  name: string               // adjective-animal, unique within room
   role: Role
-  vote: number | null    // hidden until review stage; null until voted
+  votes: (number | null)[]   // indexed by question; null until voted; hidden until review stage
+}
+
+interface QuestionResult {
+  prompt: string
+  count: number
+  average: number | null   // mean, rounded to 1 d.p.; null if no votes
+  median: number | null
+  mode: number[] | null    // array — multiple values if tied
+  breakdown: Array<{ value: number; votes: number }>  // per-option vote counts (all options, including zero)
 }
 ```
 
 Rooms are deleted when:
+- The facilitator explicitly closes the room via the `close-room` event
 - The facilitator disconnects and does not reconnect within the grace period (10 seconds)
 - The 2-hour expiry timer fires
 - All participants leave while there is no active facilitator
 
 ## Facilitator auth
 
-Facilitator actions (end-voting, reset) are protected by a short-lived JWT issued at room creation time.
+Facilitator actions (`start-voting`, `end-voting`, `revote`, `reset`, `close-room`) are protected by a short-lived JWT issued at room creation time.
 
 ### Flow
 
@@ -111,24 +123,28 @@ Auth is passed in the Socket.io handshake `auth` object (not as events):
 
 ### Client → Server
 
-| Event | Payload | Description |
-|---|---|---|
-| `vote` | `{ value }` | Submit or change vote (1–5) |
-| `end-voting` | `{}` | Facilitator closes voting |
-| `reset` | `{}` | Facilitator clears votes, returns to voting stage |
+| Event | Payload | Who | Description |
+|---|---|---|---|
+| `start-voting` | `{ questions: Array<{ prompt, options }> }` | Facilitator | Moves from planning to voting; sets the questions |
+| `vote` | `{ questionIndex: number, value: number }` | Anyone | Submit a vote for one question; value must be in `options` |
+| `unvote` | `{ questionIndex: number }` | Anyone | Withdraw a vote for one question |
+| `end-voting` | `{}` | Facilitator | Closes voting, calculates results, moves to review |
+| `revote` | `{}` | Facilitator | From review: clears votes, returns to voting with the same questions |
+| `reset` | `{}` | Facilitator | Clears questions and votes, returns to planning |
+| `close-room` | `{}` | Facilitator | Immediately closes the room for all participants (bypasses the reconnect grace period) |
 
 ### Server → Client
 
 | Event | Payload | Description |
 |---|---|---|
 | `room:state` | Full snapshot (see below) | Sent to joining socket only |
-| `participant:joined` | `{ name, role, hasVoted }` | Broadcast to existing room members |
+| `participant:joined` | `{ name, role, voteCount: 0 }` | Broadcast to existing room members |
 | `participant:left` | `{ name }` | Broadcast on disconnect |
-| `participant:voted` | `{ name, hasVoted }` | Broadcast on vote (value never revealed) |
-| `stage:changed` | `{ stage }` | Broadcast when stage changes |
-| `results` | `{ average, count }` | Broadcast when voting ends |
-| `room:reset` | `{}` | Broadcast when room resets |
-| `room:closed` | `{}` | Broadcast to all remaining sockets when the room is closed (facilitator left or expiry) |
+| `participant:voted` | `{ name, voteCount: number }` | Broadcast on vote/unvote; voteCount is number of questions answered |
+| `stage:changed` | `{ stage, questions? }` | Broadcast when stage changes; `questions` included when entering voting |
+| `results` | `{ questions: QuestionResult[] }` | Broadcast when voting ends |
+| `room:reset` | `{}` | Broadcast alongside `stage:changed` when room resets to planning |
+| `room:closed` | `{}` | Broadcast to all remaining sockets when the room is closed |
 | `error` | `{ message }` | Sent to single socket on rejected action |
 
 #### `room:state` payload
@@ -136,30 +152,49 @@ Auth is passed in the Socket.io handshake `auth` object (not as events):
 ```ts
 {
   roomId: string
-  stage: 'voting' | 'review'
+  stage: 'planning' | 'voting' | 'review'
+  questions: Array<{ prompt: string; options: number[] }>  // empty during planning
+  myVotes: (number | null)[]   // current user's votes, indexed by question
+  results: { questions: QuestionResult[] } | null          // only populated in review
   myName: string
   myRole: 'facilitator' | 'participant'
-  participants: { name: string, role: Role, hasVoted: boolean }[]
-  expiresAt: number   // Unix ms timestamp — use to drive a client-side countdown
+  participants: Array<{ name: string; role: Role; voteCount: number }>
+  expiresAt: number  // Unix ms timestamp — use to drive a client-side countdown
 }
 ```
+
+Vote values are never included in any server → client payload during voting. `voteCount` (number of questions a participant has answered) is the only vote-related field visible to others.
 
 ## Room workflow
 
 ```
-POST /rooms → create room (stage: voting), return { roomId, token }
+POST /rooms → create room (stage: planning), return { roomId, token }
     ↓
-socket connect (facilitator, auth.token) → middleware verifies JWT, sets socket.data
-socket connect (participant, no token)   → middleware validates roomId, sets socket.data
+socket connect (facilitator, auth.token) → middleware verifies JWT
+socket connect (participant, no token)   → middleware validates roomId
     ↓  [connection handler]
 clear any pending facilitatorTimer (covers facilitator page-refresh reconnect)
 add participant, emit room:state to socket, broadcast participant:joined to room
     ↓
-socket 'vote' → record vote, broadcast participant:voted
+[planning stage]
+socket 'start-voting' (facilitator) → set questions, stage: voting
+    broadcast stage:changed { stage: 'voting', questions }
     ↓
-socket 'end-voting' (facilitator) → stage: review, broadcast stage:changed + results
+[voting stage — all questions shown simultaneously]
+socket 'vote'   → record vote for questionIndex, broadcast participant:voted { voteCount }
+socket 'unvote' → clear vote for questionIndex, broadcast participant:voted { voteCount }
+socket 'reset'  → clear questions+votes, stage: planning, broadcast stage:changed + room:reset
     ↓
-socket 'reset' (facilitator) → clear votes, stage: voting, broadcast stage:changed + room:reset
+socket 'end-voting' (facilitator) → calculate results for all questions, stage: review
+    broadcast stage:changed { stage: 'review' } + results { questions: [...] }
+    ↓
+[review stage]
+socket 'revote' (facilitator) → clear votes (keep questions), stage: voting
+    broadcast stage:changed { stage: 'voting', questions }
+socket 'reset'  (facilitator) → clear questions+votes, stage: planning
+    broadcast stage:changed { stage: 'planning' } + room:reset
+    ↓
+socket 'close-room' (facilitator) → broadcast room:closed to all, deleteRoom
     ↓
 facilitator disconnects → remove from participants, broadcast participant:left,
                           start 10-second facilitatorTimer
@@ -180,7 +215,14 @@ The facilitator's name is stored on the room (`facilitatorName`) so it can be re
 
 ## Results calculation
 
-On `end-voting`, the server calculates the mean of all non-null votes, rounded to 1 decimal place. `average: null` is returned if no participants voted.
+On `end-voting`, the server calculates the following for each question, using only non-null votes:
+
+- **Mean** (`average`): sum of votes ÷ count, rounded to 1 decimal place
+- **Median**: middle value of the sorted vote array (average of two middle values for even counts), rounded to 1 d.p.
+- **Mode**: the option value(s) with the highest vote count; an array to handle ties
+- **Breakdown**: vote count for every option the facilitator configured (including zero-vote options)
+
+All fields are `null` if no participant voted on that question.
 
 ## Environment variables
 
