@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "start": "node dist/index.js",
     "dev": "nodemon -e '*' -w docker/dev -w package.json -w tsconfig.json --exec npm run dev:rebuildContainer",
     "dev:rebuildContainer": "npm run dev:dockerRemoveContainer && npm run dev:dockerBuildImage && npm run dev:dockerRunContainer",
@@ -25,6 +26,7 @@
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.4.1",
     "jsonwebtoken": "^9.0.2",
     "nanoid": "^5.1.5",
     "socket.io": "^4.8.1"

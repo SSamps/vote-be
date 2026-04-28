@@ -35,14 +35,6 @@ export function removeParticipant(room: Room, socketId: string): void {
   room.participants.delete(socketId)
 }
 
-export function getParticipant(socketId: string): { room: Room; participant: Participant } | null {
-  for (const room of rooms.values()) {
-    const participant = room.participants.get(socketId)
-    if (participant) return { room, participant }
-  }
-  return null
-}
-
 export function hasFacilitator(room: Room): boolean {
   return [...room.participants.values()].some(p => p.role === 'facilitator')
 }

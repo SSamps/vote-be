@@ -8,12 +8,18 @@
 
 ```
 src/
-  index.ts          — Entry point: reads PORT, calls server.listen()
+  index.ts          — Entry point: registers global error handlers, listens on PORT
   app.ts            — Express + Socket.io wiring; exports { app, io, server }
+  config.ts         — Validates all required env vars at startup; exports typed config
   types.ts          — Shared TypeScript types and Socket.io event maps
+  @types/
+    environment.d.ts — ProcessEnv interface augmentation
   controllers/
     rest.ts         — POST /rooms, GET /rooms/:roomId, GET /health
-    socket.ts       — join, vote, end-voting, reset, disconnect
+    socket.ts       — Connection handler: vote, end-voting, reset, disconnect
+  middleware/
+    connection.ts   — io.use() middleware: validates handshake auth, sets socket.data
+    index.ts        — setupMiddleware(io): registers all connection middleware
   services/
     rooms.ts        — In-memory Map + all room mutation functions
     names.ts        — Word lists + name assignment helper
@@ -57,8 +63,11 @@ Facilitator actions (end-voting, reset) are protected by a short-lived JWT issue
 1. `POST /rooms` creates the room and returns `{ roomId, token }`.  
    `token` is a signed JWT: `{ roomId, role: 'facilitator', exp: now + 2h }`.
 2. The frontend stores the token in `sessionStorage`.
-3. When the facilitator opens a socket, the `join` event includes the token: `{ roomId, role: 'facilitator', token }`.
-4. The server verifies the JWT signature and confirms `role === 'facilitator'` and `roomId` match before granting facilitator status.
+3. When opening a socket, the client passes auth in the handshake options:  
+   `io(BACKEND_URL, { auth: { roomId, role, token } })` — `token` required for facilitators.
+4. The `io.use()` connection middleware validates the auth before the connection event fires:  
+   verifies the JWT signature, confirms `roomId` matches, and rejects if a facilitator is already present.  
+   On success it sets `socket.data.roomId` and `socket.data.role`.
 5. A server-side `setTimeout` also expires and deletes the room after 2 hours, disconnecting all remaining sockets.
 
 ### What this protects against
@@ -84,11 +93,20 @@ Participants joining freely is intentional — the room URL acts as a shared sec
 
 ## Socket.io events
 
+### Handshake auth
+
+Auth is passed in the Socket.io handshake `auth` object (not as events):
+
+| Field | Type | Description |
+|---|---|---|
+| `roomId` | `string` | Room to join |
+| `role` | `'facilitator' \| 'participant'` | Requested role |
+| `token` | `string?` | Facilitator JWT; required when `role === 'facilitator'` |
+
 ### Client → Server
 
 | Event | Payload | Description |
 |---|---|---|
-| `join` | `{ roomId, role, token? }` | Register in the room; `token` required for facilitator role |
 | `vote` | `{ value }` | Submit or change vote (1–5) |
 | `end-voting` | `{}` | Facilitator closes voting |
 | `reset` | `{}` | Facilitator clears votes, returns to voting stage |
@@ -111,8 +129,10 @@ Participants joining freely is intentional — the room URL acts as a shared sec
 ```
 POST /rooms → create room (stage: voting), return { roomId, token }
     ↓
-socket 'join' (facilitator, with token) → verify JWT, add participant, emit room:state
-socket 'join' (participant, no token)   → add participant, emit room:state
+socket connect (facilitator, auth.token) → middleware verifies JWT, sets socket.data
+socket connect (participant, no token)   → middleware validates roomId, sets socket.data
+    ↓  [connection handler]
+add participant, emit room:state to socket, broadcast participant:joined to room
     ↓
 socket 'vote' → record vote, broadcast participant:voted
     ↓
@@ -134,11 +154,14 @@ On `end-voting`, the server calculates the mean of all non-null votes, rounded t
 
 ## Environment variables
 
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `3000` | Port to listen on (Cloud Run sets this automatically) |
-| `CORS_ORIGIN` | _(none)_ | Allowed CORS origin, e.g. `http://localhost:5173` in dev |
-| `JWT_SECRET` | _(required)_ | Secret for signing facilitator tokens; server throws on startup if missing |
+All required variables are validated together in `src/config.ts` at startup — if any are
+missing the process throws immediately with a single error listing every absent variable.
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `PORT` | No | `3000` | Port to listen on. Cloud Run sets this automatically (typically `8080`). |
+| `CORS_ORIGIN` | Yes | — | Allowed origin for CORS and Socket.io, e.g. `http://localhost:5173` in dev. |
+| `JWT_SECRET` | Yes | — | Secret for signing facilitator tokens. Use a long random string in production. |
 
 ## Deployment (Google Cloud Run)
 

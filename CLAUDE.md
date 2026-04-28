@@ -6,6 +6,10 @@ This file provides guidance to Claude Code when working with code in this reposi
 
 `vote-be` is the Node.js/Express backend for the Vote application. Written in TypeScript. Handles room creation via REST and all real-time session events via Socket.io. State is entirely in-process — no database, no persistence.
 
+## Documentation
+
+See [`docs/documentation-overview.md`](docs/documentation-overview.md) for a description of every document in `docs/`. Read the relevant documents before making changes.
+
 ## Development workflow
 
 All local development runs inside Docker containers. `npm run` scripts are the entry point for every workflow — do not run `node` or `docker` commands manually unless debugging a specific script.
@@ -50,21 +54,19 @@ JWT_SECRET=dev-secret-change-in-production
 ```
 The dev/preview Docker run commands pass this file via `--env-file .env.dev`.
 
-`JWT_SECRET` is **required** — the server throws on startup if it is missing.
-
-## Architecture
-
-See [`docs/architecture.md`](docs/architecture.md) for the full technical design: state model, REST endpoints, Socket.io event contracts, facilitator auth, room workflow, name generation, results calculation, and deployment guidance.
+`CORS_ORIGIN` and `JWT_SECRET` are **required** — the server throws on startup if either is missing.
 
 ## Key files
 
 | File | Purpose |
 |---|---|
-| `src/index.ts` | Entry point — listens on PORT |
+| `src/index.ts` | Entry point — global error handlers, listens on PORT |
+| `src/config.ts` | Validates all required env vars at startup; exports typed config |
 | `src/app.ts` | Express + Socket.io wiring |
 | `src/types.ts` | Shared TypeScript types and Socket.io event maps |
 | `src/controllers/rest.ts` | HTTP route handlers |
-| `src/controllers/socket.ts` | Socket.io event handlers |
+| `src/controllers/socket.ts` | Socket.io connection handler |
+| `src/middleware/connection.ts` | io.use() middleware: validates handshake auth |
 | `src/services/rooms.ts` | In-memory state and all room mutation functions |
 | `src/services/names.ts` | Word lists and name assignment |
 | `src/services/auth.ts` | JWT sign / verify for facilitator tokens |

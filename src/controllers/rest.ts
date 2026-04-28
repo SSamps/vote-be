@@ -1,8 +1,20 @@
 import { Router } from 'express'
 import { nanoid } from 'nanoid'
+import rateLimit from 'express-rate-limit'
+
 import type { AppServer } from '../types.js'
 import { createRoom, getRoom } from '../services/rooms.js'
 import { signFacilitatorToken } from '../services/auth.js'
+
+const ROOM_ID_RE = /^[A-Za-z0-9_-]{1,12}$/
+
+const createRoomLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests' },
+})
 
 export function createRestRouter(io: AppServer): Router {
   const router = Router()
@@ -11,7 +23,7 @@ export function createRestRouter(io: AppServer): Router {
     res.json({ ok: true })
   })
 
-  router.post('/rooms', (_req, res) => {
+  router.post('/rooms', createRoomLimiter, (_req, res) => {
     const roomId = nanoid(6)
     createRoom(roomId, () => {
       io.in(roomId).disconnectSockets(true)
@@ -22,6 +34,10 @@ export function createRestRouter(io: AppServer): Router {
   })
 
   router.get('/rooms/:roomId', (req, res) => {
+    if (!ROOM_ID_RE.test(req.params.roomId)) {
+      res.status(404).json({ error: 'Room not found' })
+      return
+    }
     const room = getRoom(req.params.roomId)
     if (!room) {
       res.status(404).json({ error: 'Room not found' })
