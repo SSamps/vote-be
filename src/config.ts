@@ -15,4 +15,12 @@ export const config = {
   port: Number(process.env.PORT ?? 3000),
   corsOrigin: env.CORS_ORIGIN,
   jwtSecret: env.JWT_SECRET,
+  redis: process.env.REDIS_HOST
+    ? {
+        host: process.env.REDIS_HOST,
+        port: Number(process.env.REDIS_PORT ?? 6379),
+        password: process.env.REDIS_PASSWORD,
+        keyPrefix: process.env.REDIS_KEY_PREFIX ?? 'vote',
+      }
+    : null,
 }

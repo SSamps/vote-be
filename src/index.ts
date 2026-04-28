@@ -11,5 +11,5 @@ process.on('unhandledRejection', (reason) => {
   process.exit(1)
 })
 
-const { server } = createApp()
+const { server } = await createApp()
 server.listen(config.port, () => console.log(`Listening on port ${config.port}`))

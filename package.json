@@ -24,11 +24,13 @@
     "prod:dockerPush": "docker push your-registry/vote-be"
   },
   "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "express-rate-limit": "^8.4.1",
     "jsonwebtoken": "^9.0.2",
     "nanoid": "^5.1.5",
+    "redis": "^4.7.0",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {
