@@ -23,10 +23,14 @@ export interface ParticipantView {
   hasVoted: boolean
 }
 
+export interface SocketData {
+  roomId: string
+  role: Role
+}
+
 // ── Socket.io event maps ──────────────────────────────────────────────────────
 
 export interface ClientToServerEvents {
-  join: (payload: JoinPayload) => void
   vote: (payload: VotePayload) => void
   'end-voting': (payload: Record<string, never>) => void
   reset: (payload: Record<string, never>) => void
@@ -43,16 +47,20 @@ export interface ServerToClientEvents {
   error: (payload: ErrorPayload) => void
 }
 
-export type AppServer = Server<ClientToServerEvents, ServerToClientEvents>
-export type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>
+export type AppServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>
+export type AppSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>
 
 // ── Client → Server payloads ──────────────────────────────────────────────────
-
-export interface JoinPayload {
-  roomId: string
-  role: Role
-  token?: string
-}
 
 export interface VotePayload {
   value: number

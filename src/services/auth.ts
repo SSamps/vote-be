@@ -1,10 +1,8 @@
 import jwt from 'jsonwebtoken'
 
-const ROOM_TTL_SECONDS = 2 * 60 * 60
+import { config } from '../config.js'
 
-const rawSecret = process.env.JWT_SECRET
-if (!rawSecret) throw new Error('JWT_SECRET environment variable is required')
-const JWT_SECRET: string = rawSecret
+const ROOM_TTL_SECONDS = 2 * 60 * 60
 
 interface FacilitatorClaims {
   roomId: string
@@ -13,12 +11,12 @@ interface FacilitatorClaims {
 
 export function signFacilitatorToken(roomId: string): string {
   const payload: FacilitatorClaims = { roomId, role: 'facilitator' }
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: ROOM_TTL_SECONDS })
+  return jwt.sign(payload, config.jwtSecret, { expiresIn: ROOM_TTL_SECONDS })
 }
 
 export function verifyFacilitatorToken(token: string, roomId: string): boolean {
   try {
-    const claims = jwt.verify(token, JWT_SECRET) as FacilitatorClaims
+    const claims = jwt.verify(token, config.jwtSecret) as FacilitatorClaims
     return claims.role === 'facilitator' && claims.roomId === roomId
   } catch {
     return false
