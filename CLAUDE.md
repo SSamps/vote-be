@@ -19,6 +19,19 @@ All local development runs inside Docker containers. `npm run` scripts are the e
 npm run typecheck
 ```
 
+Note: test files (`src/**/*.test.ts`, `src/test/`) are excluded from the TypeScript
+compilation so they do not end up in `dist/`. Vitest handles their transpilation
+independently.
+
+**Run tests** (runs on the host, not inside Docker — requires local `node_modules`):
+```bash
+npm test              # run all tests once
+npm run test:watch    # re-run on file changes
+```
+
+Tests use **Vitest** + **Supertest**. Four test files cover the services and REST
+endpoints — see `src/services/*.test.ts` and `src/controllers/rest.test.ts`.
+
 **Start dev environment** (watches config files and auto-rebuilds the container on changes):
 ```bash
 npm run dev
